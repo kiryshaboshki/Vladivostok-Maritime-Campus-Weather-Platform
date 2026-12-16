@@ -54,3 +54,56 @@ CREATE TABLE IF NOT EXISTS weather.fact_weather_readings (
 ) ENGINE = MergeTree
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (station_id, timestamp);
+
+-- =============================================================================
+-- 4. Почасовые агрегаты по станциям (Materialized View + AggregatingMergeTree)
+-- Примечание: temp_min и temp_max хранятся раздельными агрегатами;
+-- амплитуда вычисляется на этапе чтения во VIEW.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS weather.readings_hourly_agg (
+    station_id UInt32,
+    hour DateTime('UTC'),
+    temp_avg AggregateFunction(avg, Float64),
+    feels_like_avg AggregateFunction(avg, Float64),
+    temp_min SimpleAggregateFunction(min, Float64),
+    temp_max SimpleAggregateFunction(max, Float64),
+    wind_max SimpleAggregateFunction(max, Float64),
+    wind_gust_max SimpleAggregateFunction(max, Float64),
+    anomalies_count SimpleAggregateFunction(sum, UInt64),
+    readings_count SimpleAggregateFunction(sum, UInt64)
+) ENGINE = AggregatingMergeTree
+PARTITION BY toYYYYMM(hour)
+ORDER BY (station_id, hour);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS weather.readings_hourly_mv
+TO weather.readings_hourly_agg AS
+SELECT
+    station_id,
+    toStartOfHour(timestamp) AS hour,
+    avgState(temperature_c) AS temp_avg,
+    avgState(feels_like_c) AS feels_like_avg,
+    min(temperature_c) AS temp_min,
+    max(temperature_c) AS temp_max,
+    max(wind_speed_ms) AS wind_max,
+    max(wind_gust_ms) AS wind_gust_max,
+    sum(toUInt64(is_anomaly)) AS anomalies_count,
+    count() AS readings_count
+FROM weather.fact_weather_readings
+GROUP BY station_id, hour;
+
+CREATE VIEW IF NOT EXISTS weather.v_hourly_weather AS
+SELECT
+    station_id,
+    hour,
+    avgMerge(temp_avg) AS avg_temperature,
+    avgMerge(feels_like_avg) AS avg_feels_like,
+    min(temp_min) AS min_temperature,
+    max(temp_max) AS max_temperature,
+    max(temp_max) - min(temp_min) AS temp_amplitude,
+    max(wind_max) AS max_wind_speed,
+    max(wind_gust_max) AS max_wind_gust,
+    sum(anomalies_count) AS total_anomalies,
+    sum(readings_count) AS total_readings
+FROM weather.readings_hourly_agg
+GROUP BY station_id, hour;
