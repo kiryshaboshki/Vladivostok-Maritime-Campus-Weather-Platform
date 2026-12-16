@@ -107,3 +107,41 @@ SELECT
     sum(readings_count) AS total_readings
 FROM weather.readings_hourly_agg
 GROUP BY station_id, hour;
+
+-- =============================================================================
+-- 5. Десятиминутная витрина штормовой безопасности мостов и акваторий
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS weather.bridge_safety_10min_agg (
+    station_id UInt32,
+    ten_minutes DateTime('UTC'),
+    wind_gust_max SimpleAggregateFunction(max, Float64),
+    pressure_min SimpleAggregateFunction(min, Float64),
+    anomalies_count SimpleAggregateFunction(sum, UInt64),
+    readings_count SimpleAggregateFunction(sum, UInt64)
+) ENGINE = AggregatingMergeTree
+PARTITION BY toYYYYMM(ten_minutes)
+ORDER BY (station_id, ten_minutes);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS weather.bridge_safety_10min_mv
+TO weather.bridge_safety_10min_agg AS
+SELECT
+    station_id,
+    toStartOfInterval(timestamp, INTERVAL 10 MINUTE) AS ten_minutes,
+    max(wind_gust_ms) AS wind_gust_max,
+    min(pressure_hpa) AS pressure_min,
+    sum(toUInt64(is_anomaly)) AS anomalies_count,
+    count() AS readings_count
+FROM weather.fact_weather_readings
+GROUP BY station_id, ten_minutes;
+
+CREATE VIEW IF NOT EXISTS weather.v_bridge_safety_10min AS
+SELECT
+    station_id,
+    ten_minutes,
+    max(wind_gust_max) AS max_wind_gust,
+    min(pressure_min) AS min_pressure_hpa,
+    sum(anomalies_count) AS total_anomalies,
+    sum(readings_count) AS total_readings
+FROM weather.bridge_safety_10min_agg
+GROUP BY station_id, ten_minutes;
