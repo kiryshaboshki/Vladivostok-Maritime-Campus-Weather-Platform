@@ -1,0 +1,14 @@
+.git
+.venv
+.uv
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env
+docs
+notebooks
+superset
+clickhouse
+*.md
